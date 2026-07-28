@@ -36,6 +36,7 @@ func TestProfileManifestPinsImagesAndDefaults(t *testing.T) {
 		`"name":"` + RouterSecretName + `"`,
 		`"replicas":0`,
 		`"app":"sandbox-router"`,
+		`"tcpSocket":{"port":"runtime"}`,
 	} {
 		if !strings.Contains(manifest, want) {
 			t.Fatalf("ProfileManifest() missing %q", want)

@@ -155,7 +155,7 @@ func ProfileManifest() ([]byte, error) {
 									ContainerPort: 8888,
 								}},
 								ReadinessProbe: httpProbe("/", "runtime"),
-								LivenessProbe:  httpProbe("/", "runtime"),
+								LivenessProbe:  tcpProbe("runtime"),
 								Resources: corev1.ResourceRequirements{
 									Requests: corev1.ResourceList{
 										corev1.ResourceCPU:              resource.MustParse("250m"),
@@ -219,6 +219,17 @@ func httpProbe(path, port string) *corev1.Probe {
 		ProbeHandler: corev1.ProbeHandler{
 			HTTPGet: &corev1.HTTPGetAction{
 				Path: path,
+				Port: intstr.FromString(port),
+			},
+		},
+		PeriodSeconds: 5,
+	}
+}
+
+func tcpProbe(port string) *corev1.Probe {
+	return &corev1.Probe{
+		ProbeHandler: corev1.ProbeHandler{
+			TCPSocket: &corev1.TCPSocketAction{
 				Port: intstr.FromString(port),
 			},
 		},
