@@ -1,0 +1,47 @@
+version: "3"
+
+vars:
+  VERSION: '{{default "dev" .VERSION}}'
+  COMMIT:
+    sh: git rev-parse --short=12 HEAD 2>/dev/null || printf unknown
+  BUILD_DATE:
+    sh: date -u +%Y-%m-%dT%H:%M:%SZ
+  LDFLAGS: >-
+    -X github.com/fadur/sbox/internal/version.Version={{.VERSION}}
+    -X github.com/fadur/sbox/internal/version.Commit={{.COMMIT}}
+    -X github.com/fadur/sbox/internal/version.Date={{.BUILD_DATE}}
+
+tasks:
+  default:
+    desc: Build the sbx CLI
+    cmds:
+      - task: build
+
+  build:
+    desc: Build the sbx CLI
+    cmds:
+      - go build -trimpath -ldflags "{{.LDFLAGS}}" -o bin/sbx ./cmd/sbx
+
+  test:
+    desc: Run all tests with the race detector
+    cmds:
+      - go test ./... -race -count=1
+
+  verify:
+    desc: Run formatting, static analysis, and tests
+    cmds:
+      - test -z "$(gofmt -l .)"
+      - go vet ./...
+      - task: sensitive
+      - task: test
+
+  sensitive:
+    desc: Check tracked files and Git history for sensitive material
+    cmds:
+      - ./hack/verify-sensitive.sh
+
+  clean:
+    desc: Remove build output
+    cmds:
+      - go clean
+      - rm -f bin/sbx

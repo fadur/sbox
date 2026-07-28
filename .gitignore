@@ -1,0 +1,40 @@
+# Build output
+/bin/
+/dist/
+/coverage/
+
+# Go
+*.test
+*.out
+vendor/
+
+# Local development
+.env
+.env.*
+!.env.example
+.direnv/
+.idea/
+.vscode/
+.DS_Store
+
+# Kubernetes credentials and generated configuration
+*.kubeconfig
+kubeconfig
+**/kubeconfig
+*.kube-config
+*.kube.yaml
+*.kube.yml
+
+# Private infrastructure material and diagnostic output
+*.pem
+*.key
+*.p12
+*.pfx
+support-bundle*
+cluster-dump*
+must-gather*
+integration-artifacts/
+
+# Temporary files
+*.log
+*.tmp
