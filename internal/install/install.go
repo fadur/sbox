@@ -75,6 +75,27 @@ func (installer Installer) Doctor(
 		return fmt.Errorf("an explicit Kubernetes context is required")
 	}
 
+	var contextOutput bytes.Buffer
+	err := installer.CommandRunner.Run(
+		ctx,
+		kubeconfigArgs(
+			kubeconfig,
+			"config", "get-contexts", contextName, "--output=name",
+		),
+		nil,
+		&contextOutput,
+		&contextOutput,
+	)
+	if err != nil {
+		fmt.Fprintf(stdout, "[fail] Kubernetes context %q\n", contextName)
+		return fmt.Errorf(
+			"Kubernetes context %q is unavailable; verify the name and kubeconfig: %w",
+			contextName,
+			err,
+		)
+	}
+	fmt.Fprintf(stdout, "[ok] Kubernetes context %q\n", contextName)
+
 	checks := []struct {
 		name string
 		args []string
@@ -120,6 +141,11 @@ func (installer Installer) Doctor(
 
 func kubectlArgs(contextName, kubeconfig string, args ...string) []string {
 	result := []string{"--context", contextName}
+	return append(result, kubeconfigArgs(kubeconfig, args...)...)
+}
+
+func kubeconfigArgs(kubeconfig string, args ...string) []string {
+	var result []string
 	if kubeconfig != "" {
 		result = append(result, "--kubeconfig", kubeconfig)
 	}

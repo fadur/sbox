@@ -13,6 +13,7 @@ type recordingRunner struct {
 	calls  [][]string
 	stdins [][]byte
 	err    error
+	failAt int
 }
 
 func (runner *recordingRunner) Run(
@@ -28,7 +29,10 @@ func (runner *recordingRunner) Run(
 		content, _ = io.ReadAll(stdin)
 	}
 	runner.stdins = append(runner.stdins, content)
-	return runner.err
+	if runner.err != nil && len(runner.calls)-1 == runner.failAt {
+		return runner.err
+	}
+	return nil
 }
 
 func TestUpRequiresExplicitContext(t *testing.T) {
@@ -90,18 +94,25 @@ func TestDoctorChecksDistributionWithoutInput(t *testing.T) {
 		t.Fatalf("Doctor() error = %v", err)
 	}
 
-	if len(runner.calls) != 3 {
-		t.Fatalf("runner calls = %d, want 3", len(runner.calls))
+	if len(runner.calls) != 4 {
+		t.Fatalf("runner calls = %d, want 4", len(runner.calls))
 	}
-	for index, call := range runner.calls {
+	wantContextCall := []string{
+		"--kubeconfig", "/example/kubeconfig",
+		"config", "get-contexts", "example-context", "--output=name",
+	}
+	if !reflect.DeepEqual(runner.calls[0], wantContextCall) {
+		t.Fatalf("context call = %v, want %v", runner.calls[0], wantContextCall)
+	}
+	for index, call := range runner.calls[1:] {
 		if len(call) < 4 || !reflect.DeepEqual(
 			call[:4],
 			[]string{"--context", "example-context", "--kubeconfig", "/example/kubeconfig"},
 		) {
 			t.Fatalf("runner call %d = %v, want explicit target", index, call)
 		}
-		if len(runner.stdins[index]) != 0 {
-			t.Fatalf("runner stdin %d = %q, want empty", index, runner.stdins[index])
+		if len(runner.stdins[index+1]) != 0 {
+			t.Fatalf("runner stdin %d = %q, want empty", index, runner.stdins[index+1])
 		}
 	}
 	if !strings.Contains(stdout.String(), "Sbox is ready") {
@@ -120,13 +131,41 @@ func TestDoctorStopsAtFirstFailedCheck(t *testing.T) {
 		"",
 		&stdout,
 	)
-	if err == nil || !strings.Contains(err.Error(), "Kubernetes API is ready") {
-		t.Fatalf("Doctor() error = %v, want failed check name", err)
+	if err == nil || !strings.Contains(err.Error(), `Kubernetes context "example-context" is unavailable`) {
+		t.Fatalf("Doctor() error = %v, want unavailable context", err)
 	}
 	if len(runner.calls) != 1 {
 		t.Fatalf("runner calls = %d, want 1", len(runner.calls))
 	}
-	if got := stdout.String(); got != "[fail] Kubernetes API is ready\n" {
-		t.Fatalf("Doctor() stdout = %q, want failed check", got)
+	if got := stdout.String(); got != "[fail] Kubernetes context \"example-context\"\n" {
+		t.Fatalf("Doctor() stdout = %q, want failed context", got)
+	}
+}
+
+func TestDoctorReportsFailedReadinessCheck(t *testing.T) {
+	runner := &recordingRunner{
+		err:    errors.New("synthetic kubectl failure"),
+		failAt: 1,
+	}
+	installer := Installer{CommandRunner: runner}
+	var stdout strings.Builder
+
+	err := installer.Doctor(
+		context.Background(),
+		"example-context",
+		"",
+		&stdout,
+	)
+	if err == nil || !strings.Contains(err.Error(), "Kubernetes API is ready") {
+		t.Fatalf("Doctor() error = %v, want failed API check", err)
+	}
+	if len(runner.calls) != 2 {
+		t.Fatalf("runner calls = %d, want 2", len(runner.calls))
+	}
+	wantOutput := "" +
+		"[ok] Kubernetes context \"example-context\"\n" +
+		"[fail] Kubernetes API is ready\n"
+	if got := stdout.String(); got != wantOutput {
+		t.Fatalf("Doctor() stdout = %q, want %q", got, wantOutput)
 	}
 }
