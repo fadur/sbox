@@ -72,3 +72,30 @@ func TestRunUnknownCommand(t *testing.T) {
 		t.Fatalf("Run() stderr = %q, want unknown command error", got)
 	}
 }
+
+func TestUpHelpRequiresExplicitContext(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+
+	if code := Run([]string{"up", "--help"}, &stdout, &stderr); code != 0 {
+		t.Fatalf("Run() code = %d, want 0", code)
+	}
+	for _, want := range []string{"--context", "--kubeconfig"} {
+		if !strings.Contains(stdout.String(), want) {
+			t.Fatalf("Run() stdout = %q, want %q", stdout.String(), want)
+		}
+	}
+	if stderr.Len() != 0 {
+		t.Fatalf("Run() stderr = %q, want empty", stderr.String())
+	}
+}
+
+func TestUpRequiresContextBeforeInstalling(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+
+	if code := Run([]string{"up"}, &stdout, &stderr); code != 1 {
+		t.Fatalf("Run() code = %d, want 1", code)
+	}
+	if !strings.Contains(stderr.String(), `required flag(s) "context" not set`) {
+		t.Fatalf("Run() stderr = %q, want required context error", stderr.String())
+	}
+}

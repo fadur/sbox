@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 
+	"github.com/fadur/sbox/internal/install"
 	"github.com/fadur/sbox/internal/version"
 	"github.com/spf13/cobra"
 )
@@ -22,8 +23,34 @@ func New(stdout, stderr io.Writer) *cobra.Command {
 	root.SetErr(stderr)
 	root.SetVersionTemplate("{{.Version}}\n")
 
-	root.AddCommand(newVersionCommand())
+	root.AddCommand(newUpCommand(), newVersionCommand())
 	return root
+}
+
+func newUpCommand() *cobra.Command {
+	var contextName string
+	var kubeconfig string
+
+	command := &cobra.Command{
+		Use:   "up",
+		Short: "Install the pinned Sbox distribution",
+		Args:  cobra.NoArgs,
+		RunE: func(command *cobra.Command, _ []string) error {
+			return install.Default().Up(
+				command.Context(),
+				contextName,
+				kubeconfig,
+				command.OutOrStdout(),
+				command.ErrOrStderr(),
+			)
+		},
+	}
+
+	flags := command.Flags()
+	flags.StringVar(&contextName, "context", "", "explicit Kubernetes context (required)")
+	flags.StringVar(&kubeconfig, "kubeconfig", "", "kubeconfig file; defaults to kubectl resolution")
+	_ = command.MarkFlagRequired("context")
+	return command
 }
 
 // Run executes the command-line interface and returns a process exit code.
