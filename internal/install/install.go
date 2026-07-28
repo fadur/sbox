@@ -5,10 +5,13 @@ package install
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
+	"encoding/base64"
 	"fmt"
 	"io"
 	"net/http"
 	"os/exec"
+	"strings"
 	"time"
 
 	"github.com/fadur/sbox/internal/distribution"
@@ -27,6 +30,7 @@ type ManifestFetcher func(context.Context) ([]byte, error)
 type Installer struct {
 	FetchManifest ManifestFetcher
 	CommandRunner CommandRunner
+	NewToken      func() (string, error)
 }
 
 var requiredCRDs = []string{
@@ -55,11 +59,83 @@ func (installer Installer) Up(
 
 	args := kubectlArgs(contextName, kubeconfig, "apply", "-f", "-")
 
-	if err := installer.CommandRunner.Run(ctx, args, bytes.NewReader(manifest), stdout, stderr); err != nil {
-		return fmt.Errorf("apply Sbox distribution: %w", err)
+	if err := installer.apply(ctx, args, manifest, stdout, stderr); err != nil {
+		return fmt.Errorf("apply upstream distribution: %w", err)
+	}
+
+	if err := installer.ensureRouterSecret(ctx, contextName, kubeconfig, stdout, stderr); err != nil {
+		return err
+	}
+
+	profile, err := distribution.ProfileManifest()
+	if err != nil {
+		return fmt.Errorf("serialize Sbox profile: %w", err)
+	}
+	if err := installer.apply(ctx, args, profile, stdout, stderr); err != nil {
+		return fmt.Errorf("apply Sbox profile: %w", err)
 	}
 
 	fmt.Fprintf(stdout, "Sbox distribution installed (agent-sandbox %s)\n", distribution.AgentSandboxVersion)
+	return nil
+}
+
+func (installer Installer) apply(
+	ctx context.Context,
+	args []string,
+	manifest []byte,
+	stdout io.Writer,
+	stderr io.Writer,
+) error {
+	return installer.CommandRunner.Run(ctx, args, bytes.NewReader(manifest), stdout, stderr)
+}
+
+func (installer Installer) ensureRouterSecret(
+	ctx context.Context,
+	contextName string,
+	kubeconfig string,
+	stdout io.Writer,
+	stderr io.Writer,
+) error {
+	var existing bytes.Buffer
+	err := installer.CommandRunner.Run(
+		ctx,
+		kubectlArgs(
+			contextName,
+			kubeconfig,
+			"--namespace", distribution.Namespace,
+			"get", "secret", distribution.RouterSecretName,
+			"--ignore-not-found",
+			"--output=name",
+		),
+		nil,
+		&existing,
+		stderr,
+	)
+	if err != nil {
+		return fmt.Errorf("inspect router authentication secret: %w", err)
+	}
+	if strings.TrimSpace(existing.String()) != "" {
+		return nil
+	}
+
+	token, err := installer.NewToken()
+	if err != nil {
+		return fmt.Errorf("generate router authentication token: %w", err)
+	}
+	secretManifest, err := distribution.RouterSecretManifest(token)
+	if err != nil {
+		return fmt.Errorf("serialize router authentication secret: %w", err)
+	}
+	err = installer.CommandRunner.Run(
+		ctx,
+		kubectlArgs(contextName, kubeconfig, "create", "-f", "-"),
+		bytes.NewReader(secretManifest),
+		stdout,
+		stderr,
+	)
+	if err != nil {
+		return fmt.Errorf("create router authentication secret: %w", err)
+	}
 	return nil
 }
 
@@ -115,6 +191,24 @@ func (installer Installer) Doctor(
 				"rollout", "status",
 				"deployment/agent-sandbox-controller",
 				"--timeout=0s",
+			},
+		},
+		{
+			name: "Sbox router is ready",
+			args: []string{
+				"--namespace", distribution.Namespace,
+				"rollout", "status",
+				"deployment/sbox-router",
+				"--timeout=0s",
+			},
+		},
+		{
+			name: "Sbox default runtime is installed",
+			args: []string{
+				"--namespace", distribution.Namespace,
+				"get",
+				"sandboxtemplate.extensions.agents.x-k8s.io/" + distribution.WarmPoolName,
+				"sandboxwarmpool.extensions.agents.x-k8s.io/" + distribution.WarmPoolName,
 			},
 		},
 	}
@@ -182,5 +276,12 @@ func Default() Installer {
 			return distribution.AgentSandboxManifest(ctx, &http.Client{Timeout: 2 * time.Minute})
 		},
 		CommandRunner: ExecKubectl{},
+		NewToken: func() (string, error) {
+			random := make([]byte, 32)
+			if _, err := rand.Read(random); err != nil {
+				return "", err
+			}
+			return base64.RawURLEncoding.EncodeToString(random), nil
+		},
 	}
 }

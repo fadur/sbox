@@ -2,10 +2,13 @@
 package cli
 
 import (
+	"errors"
 	"fmt"
 	"io"
+	"time"
 
 	"github.com/fadur/sbox/internal/install"
+	sandboxrun "github.com/fadur/sbox/internal/run"
 	"github.com/fadur/sbox/internal/version"
 	"github.com/spf13/cobra"
 )
@@ -23,8 +26,41 @@ func New(stdout, stderr io.Writer) *cobra.Command {
 	root.SetErr(stderr)
 	root.SetVersionTemplate("{{.Version}}\n")
 
-	root.AddCommand(newDoctorCommand(), newUpCommand(), newVersionCommand())
+	root.AddCommand(newDoctorCommand(), newRunCommand(), newUpCommand(), newVersionCommand())
 	return root
+}
+
+func newRunCommand() *cobra.Command {
+	var cfg sandboxrun.Config
+
+	command := &cobra.Command{
+		Use:   "run -- COMMAND [ARG...]",
+		Short: "Run a command in a leased sandbox",
+		Args:  cobra.MinimumNArgs(1),
+		RunE: func(command *cobra.Command, args []string) error {
+			exitCode, err := sandboxrun.Execute(
+				command.Context(),
+				cfg,
+				args,
+				command.OutOrStdout(),
+				command.ErrOrStderr(),
+			)
+			if err != nil {
+				return err
+			}
+			if exitCode != 0 {
+				return commandExitError{code: exitCode}
+			}
+			return nil
+		},
+	}
+
+	flags := command.Flags()
+	flags.StringVar(&cfg.Context, "context", "", "explicit Kubernetes context (required)")
+	flags.StringVar(&cfg.Kubeconfig, "kubeconfig", "", "kubeconfig file; defaults to kubectl resolution")
+	flags.DurationVar(&cfg.TTL, "ttl", 30*time.Minute, "absolute sandbox lease")
+	_ = command.MarkFlagRequired("context")
+	return command
 }
 
 func newDoctorCommand() *cobra.Command {
@@ -85,9 +121,21 @@ func Run(args []string, stdout, stderr io.Writer) int {
 
 	if err := command.Execute(); err != nil {
 		fmt.Fprintln(stderr, err)
+		var exitErr commandExitError
+		if errors.As(err, &exitErr) {
+			return exitErr.code
+		}
 		return 1
 	}
 	return 0
+}
+
+type commandExitError struct {
+	code int
+}
+
+func (err commandExitError) Error() string {
+	return fmt.Sprintf("sandbox command exited with status %d", err.code)
 }
 
 func newVersionCommand() *cobra.Command {

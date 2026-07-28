@@ -13,9 +13,9 @@ Sbox is an open source infrastructure project, not a hosted sandbox service.
 
 ## Status
 
-Sbox is in early development and has no release yet. `sbx up` installs the
-pinned upstream foundation and `sbx doctor` checks it. `sbx run` is not yet
-implemented.
+Sbox is in early development and has no release yet. The first local
+install-check-run path is implemented but has not been released or independently
+reviewed.
 
 Do not use Sbox to execute untrusted code in production. Its security boundary
 has not been implemented or independently reviewed.

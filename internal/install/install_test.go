@@ -7,6 +7,8 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/fadur/sbox/internal/distribution"
 )
 
 type recordingRunner struct {
@@ -50,6 +52,9 @@ func TestUpAppliesVerifiedManifest(t *testing.T) {
 			return manifest, nil
 		},
 		CommandRunner: runner,
+		NewToken: func() (string, error) {
+			return "synthetic-token", nil
+		},
 	}
 
 	var stdout strings.Builder
@@ -68,11 +73,24 @@ func TestUpAppliesVerifiedManifest(t *testing.T) {
 		"--kubeconfig", "/example/kubeconfig",
 		"apply", "-f", "-",
 	}
-	if len(runner.calls) != 1 || !reflect.DeepEqual(runner.calls[0], wantArgs) {
-		t.Fatalf("runner calls = %v, want %v", runner.calls, wantArgs)
+	if len(runner.calls) != 4 {
+		t.Fatalf("runner calls = %d, want 4", len(runner.calls))
+	}
+	if !reflect.DeepEqual(runner.calls[0], wantArgs) {
+		t.Fatalf("upstream apply args = %v, want %v", runner.calls[0], wantArgs)
 	}
 	if !reflect.DeepEqual(runner.stdins[0], manifest) {
 		t.Fatalf("runner stdin = %q, want %q", runner.stdins[0], manifest)
+	}
+	if !strings.Contains(string(runner.stdins[2]), "sbox-router-auth") {
+		t.Fatalf("secret manifest = %q, want router secret", runner.stdins[2])
+	}
+	profile, err := distribution.ProfileManifest()
+	if err != nil {
+		t.Fatalf("ProfileManifest() error = %v", err)
+	}
+	if !reflect.DeepEqual(runner.stdins[3], profile) {
+		t.Fatalf("profile manifest differs from distribution profile")
 	}
 	if !strings.Contains(stdout.String(), "agent-sandbox") {
 		t.Fatalf("Up() stdout = %q, want installed component", stdout.String())
@@ -94,8 +112,8 @@ func TestDoctorChecksDistributionWithoutInput(t *testing.T) {
 		t.Fatalf("Doctor() error = %v", err)
 	}
 
-	if len(runner.calls) != 4 {
-		t.Fatalf("runner calls = %d, want 4", len(runner.calls))
+	if len(runner.calls) != 6 {
+		t.Fatalf("runner calls = %d, want 6", len(runner.calls))
 	}
 	wantContextCall := []string{
 		"--kubeconfig", "/example/kubeconfig",

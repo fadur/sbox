@@ -115,3 +115,26 @@ func TestDoctorHelp(t *testing.T) {
 		t.Fatalf("Run() stderr = %q, want empty", stderr.String())
 	}
 }
+
+func TestRunCommandHelp(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+
+	if code := Run([]string{"run", "--help"}, &stdout, &stderr); code != 0 {
+		t.Fatalf("Run() code = %d, want 0", code)
+	}
+	for _, want := range []string{"--context", "--kubeconfig", "--ttl"} {
+		if !strings.Contains(stdout.String(), want) {
+			t.Fatalf("Run() stdout = %q, want %q", stdout.String(), want)
+		}
+	}
+	if stderr.Len() != 0 {
+		t.Fatalf("Run() stderr = %q, want empty", stderr.String())
+	}
+}
+
+func TestCommandExitError(t *testing.T) {
+	err := commandExitError{code: 42}
+	if got := err.Error(); !strings.Contains(got, "42") {
+		t.Fatalf("Error() = %q, want exit status", got)
+	}
+}
