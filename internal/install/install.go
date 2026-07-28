@@ -29,6 +29,13 @@ type Installer struct {
 	CommandRunner CommandRunner
 }
 
+var requiredCRDs = []string{
+	"sandboxes.agents.x-k8s.io",
+	"sandboxclaims.extensions.agents.x-k8s.io",
+	"sandboxtemplates.extensions.agents.x-k8s.io",
+	"sandboxwarmpools.extensions.agents.x-k8s.io",
+}
+
 // Up applies the current distribution using an explicit Kubernetes context.
 func (installer Installer) Up(
 	ctx context.Context,
@@ -46,11 +53,7 @@ func (installer Installer) Up(
 		return err
 	}
 
-	args := []string{"--context", contextName}
-	if kubeconfig != "" {
-		args = append(args, "--kubeconfig", kubeconfig)
-	}
-	args = append(args, "apply", "-f", "-")
+	args := kubectlArgs(contextName, kubeconfig, "apply", "-f", "-")
 
 	if err := installer.CommandRunner.Run(ctx, args, bytes.NewReader(manifest), stdout, stderr); err != nil {
 		return fmt.Errorf("apply Sbox distribution: %w", err)
@@ -58,6 +61,69 @@ func (installer Installer) Up(
 
 	fmt.Fprintf(stdout, "Sbox distribution installed (agent-sandbox %s)\n", distribution.AgentSandboxVersion)
 	return nil
+}
+
+// Doctor checks whether the pinned distribution is ready without changing the
+// cluster.
+func (installer Installer) Doctor(
+	ctx context.Context,
+	contextName string,
+	kubeconfig string,
+	stdout io.Writer,
+) error {
+	if contextName == "" {
+		return fmt.Errorf("an explicit Kubernetes context is required")
+	}
+
+	checks := []struct {
+		name string
+		args []string
+	}{
+		{
+			name: "Kubernetes API is ready",
+			args: []string{"get", "--raw=/readyz"},
+		},
+		{
+			name: "agent-sandbox CRDs are installed",
+			args: append([]string{"get", "customresourcedefinitions.apiextensions.k8s.io"}, requiredCRDs...),
+		},
+		{
+			name: "agent-sandbox controller is ready",
+			args: []string{
+				"--namespace", "agent-sandbox-system",
+				"rollout", "status",
+				"deployment/agent-sandbox-controller",
+				"--timeout=0s",
+			},
+		},
+	}
+
+	for _, check := range checks {
+		var commandOutput bytes.Buffer
+		err := installer.CommandRunner.Run(
+			ctx,
+			kubectlArgs(contextName, kubeconfig, check.args...),
+			nil,
+			&commandOutput,
+			&commandOutput,
+		)
+		if err != nil {
+			fmt.Fprintf(stdout, "[fail] %s\n", check.name)
+			return fmt.Errorf("%s: kubectl check failed: %w", check.name, err)
+		}
+		fmt.Fprintf(stdout, "[ok] %s\n", check.name)
+	}
+
+	fmt.Fprintln(stdout, "Sbox is ready")
+	return nil
+}
+
+func kubectlArgs(contextName, kubeconfig string, args ...string) []string {
+	result := []string{"--context", contextName}
+	if kubeconfig != "" {
+		result = append(result, "--kubeconfig", kubeconfig)
+	}
+	return append(result, args...)
 }
 
 // ExecKubectl runs the kubectl executable found on PATH.

@@ -13,8 +13,8 @@ Sbox is an open source infrastructure project, not a hosted sandbox service.
 
 ## Status
 
-Sbox is in early development and has no release yet. `sbx up` currently
-installs the pinned upstream foundation; `sbx doctor` and `sbx run` are not yet
+Sbox is in early development and has no release yet. `sbx up` installs the
+pinned upstream foundation and `sbx doctor` checks it. `sbx run` is not yet
 implemented.
 
 Do not use Sbox to execute untrusted code in production. Its security boundary

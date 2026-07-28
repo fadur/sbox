@@ -2,6 +2,7 @@ package install
 
 import (
 	"context"
+	"errors"
 	"io"
 	"reflect"
 	"strings"
@@ -9,8 +10,9 @@ import (
 )
 
 type recordingRunner struct {
-	args  []string
-	stdin []byte
+	calls  [][]string
+	stdins [][]byte
+	err    error
 }
 
 func (runner *recordingRunner) Run(
@@ -20,9 +22,13 @@ func (runner *recordingRunner) Run(
 	_ io.Writer,
 	_ io.Writer,
 ) error {
-	runner.args = append([]string(nil), args...)
-	runner.stdin, _ = io.ReadAll(stdin)
-	return nil
+	runner.calls = append(runner.calls, append([]string(nil), args...))
+	var content []byte
+	if stdin != nil {
+		content, _ = io.ReadAll(stdin)
+	}
+	runner.stdins = append(runner.stdins, content)
+	return runner.err
 }
 
 func TestUpRequiresExplicitContext(t *testing.T) {
@@ -58,13 +64,69 @@ func TestUpAppliesVerifiedManifest(t *testing.T) {
 		"--kubeconfig", "/example/kubeconfig",
 		"apply", "-f", "-",
 	}
-	if !reflect.DeepEqual(runner.args, wantArgs) {
-		t.Fatalf("runner args = %v, want %v", runner.args, wantArgs)
+	if len(runner.calls) != 1 || !reflect.DeepEqual(runner.calls[0], wantArgs) {
+		t.Fatalf("runner calls = %v, want %v", runner.calls, wantArgs)
 	}
-	if !reflect.DeepEqual(runner.stdin, manifest) {
-		t.Fatalf("runner stdin = %q, want %q", runner.stdin, manifest)
+	if !reflect.DeepEqual(runner.stdins[0], manifest) {
+		t.Fatalf("runner stdin = %q, want %q", runner.stdins[0], manifest)
 	}
 	if !strings.Contains(stdout.String(), "agent-sandbox") {
 		t.Fatalf("Up() stdout = %q, want installed component", stdout.String())
+	}
+}
+
+func TestDoctorChecksDistributionWithoutInput(t *testing.T) {
+	runner := &recordingRunner{}
+	installer := Installer{CommandRunner: runner}
+	var stdout strings.Builder
+
+	err := installer.Doctor(
+		context.Background(),
+		"example-context",
+		"/example/kubeconfig",
+		&stdout,
+	)
+	if err != nil {
+		t.Fatalf("Doctor() error = %v", err)
+	}
+
+	if len(runner.calls) != 3 {
+		t.Fatalf("runner calls = %d, want 3", len(runner.calls))
+	}
+	for index, call := range runner.calls {
+		if len(call) < 4 || !reflect.DeepEqual(
+			call[:4],
+			[]string{"--context", "example-context", "--kubeconfig", "/example/kubeconfig"},
+		) {
+			t.Fatalf("runner call %d = %v, want explicit target", index, call)
+		}
+		if len(runner.stdins[index]) != 0 {
+			t.Fatalf("runner stdin %d = %q, want empty", index, runner.stdins[index])
+		}
+	}
+	if !strings.Contains(stdout.String(), "Sbox is ready") {
+		t.Fatalf("Doctor() stdout = %q, want ready result", stdout.String())
+	}
+}
+
+func TestDoctorStopsAtFirstFailedCheck(t *testing.T) {
+	runner := &recordingRunner{err: errors.New("synthetic kubectl failure")}
+	installer := Installer{CommandRunner: runner}
+	var stdout strings.Builder
+
+	err := installer.Doctor(
+		context.Background(),
+		"example-context",
+		"",
+		&stdout,
+	)
+	if err == nil || !strings.Contains(err.Error(), "Kubernetes API is ready") {
+		t.Fatalf("Doctor() error = %v, want failed check name", err)
+	}
+	if len(runner.calls) != 1 {
+		t.Fatalf("runner calls = %d, want 1", len(runner.calls))
+	}
+	if got := stdout.String(); got != "[fail] Kubernetes API is ready\n" {
+		t.Fatalf("Doctor() stdout = %q, want failed check", got)
 	}
 }

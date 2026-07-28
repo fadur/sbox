@@ -99,3 +99,19 @@ func TestUpRequiresContextBeforeInstalling(t *testing.T) {
 		t.Fatalf("Run() stderr = %q, want required context error", stderr.String())
 	}
 }
+
+func TestDoctorHelp(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+
+	if code := Run([]string{"doctor", "--help"}, &stdout, &stderr); code != 0 {
+		t.Fatalf("Run() code = %d, want 0", code)
+	}
+	for _, want := range []string{"--context", "--kubeconfig"} {
+		if !strings.Contains(stdout.String(), want) {
+			t.Fatalf("Run() stdout = %q, want %q", stdout.String(), want)
+		}
+	}
+	if stderr.Len() != 0 {
+		t.Fatalf("Run() stderr = %q, want empty", stderr.String())
+	}
+}

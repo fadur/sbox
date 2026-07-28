@@ -23,8 +23,33 @@ func New(stdout, stderr io.Writer) *cobra.Command {
 	root.SetErr(stderr)
 	root.SetVersionTemplate("{{.Version}}\n")
 
-	root.AddCommand(newUpCommand(), newVersionCommand())
+	root.AddCommand(newDoctorCommand(), newUpCommand(), newVersionCommand())
 	return root
+}
+
+func newDoctorCommand() *cobra.Command {
+	var contextName string
+	var kubeconfig string
+
+	command := &cobra.Command{
+		Use:   "doctor",
+		Short: "Check whether the Sbox distribution is ready",
+		Args:  cobra.NoArgs,
+		RunE: func(command *cobra.Command, _ []string) error {
+			return install.Default().Doctor(
+				command.Context(),
+				contextName,
+				kubeconfig,
+				command.OutOrStdout(),
+			)
+		},
+	}
+
+	flags := command.Flags()
+	flags.StringVar(&contextName, "context", "", "explicit Kubernetes context (required)")
+	flags.StringVar(&kubeconfig, "kubeconfig", "", "kubeconfig file; defaults to kubectl resolution")
+	_ = command.MarkFlagRequired("context")
+	return command
 }
 
 func newUpCommand() *cobra.Command {
