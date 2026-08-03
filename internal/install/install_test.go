@@ -14,6 +14,7 @@ import (
 type recordingRunner struct {
 	calls  [][]string
 	stdins [][]byte
+	output map[int]string
 	err    error
 	failAt int
 }
@@ -22,7 +23,7 @@ func (runner *recordingRunner) Run(
 	_ context.Context,
 	args []string,
 	stdin io.Reader,
-	_ io.Writer,
+	stdout io.Writer,
 	_ io.Writer,
 ) error {
 	runner.calls = append(runner.calls, append([]string(nil), args...))
@@ -31,10 +32,75 @@ func (runner *recordingRunner) Run(
 		content, _ = io.ReadAll(stdin)
 	}
 	runner.stdins = append(runner.stdins, content)
+	if output := runner.output[len(runner.calls)-1]; output != "" {
+		_, _ = io.WriteString(stdout, output)
+	}
 	if runner.err != nil && len(runner.calls)-1 == runner.failAt {
 		return runner.err
 	}
 	return nil
+}
+
+func TestDownRemovesOnlySboxProfile(t *testing.T) {
+	runner := &recordingRunner{}
+	installer := Installer{CommandRunner: runner}
+	var stdout strings.Builder
+
+	err := installer.Down(
+		context.Background(),
+		"example-context",
+		"/example/kubeconfig",
+		&stdout,
+		io.Discard,
+	)
+	if err != nil {
+		t.Fatalf("Down() error = %v", err)
+	}
+	if len(runner.calls) != 3 {
+		t.Fatalf("runner calls = %d, want 3", len(runner.calls))
+	}
+	if !strings.Contains(strings.Join(runner.calls[0], " "), "created-by=sbox") {
+		t.Fatalf("claim inspection args = %v, want Sbox ownership selector", runner.calls[0])
+	}
+	if !reflect.DeepEqual(
+		runner.calls[1],
+		[]string{
+			"--context", "example-context",
+			"--kubeconfig", "/example/kubeconfig",
+			"delete", "--ignore-not-found", "-f", "-",
+		},
+	) {
+		t.Fatalf("profile delete args = %v", runner.calls[1])
+	}
+	if strings.Contains(string(runner.stdins[1]), "CustomResourceDefinition") {
+		t.Fatal("profile delete unexpectedly contains upstream CRDs")
+	}
+	if !strings.Contains(stdout.String(), "shared agent-sandbox components remain") {
+		t.Fatalf("Down() stdout = %q, want shared-component notice", stdout.String())
+	}
+}
+
+func TestDownRefusesWhileClaimsExist(t *testing.T) {
+	runner := &recordingRunner{
+		output: map[int]string{
+			0: "sandboxclaim.extensions.agents.x-k8s.io/sbox-active\n",
+		},
+	}
+	installer := Installer{CommandRunner: runner}
+
+	err := installer.Down(
+		context.Background(),
+		"example-context",
+		"",
+		io.Discard,
+		io.Discard,
+	)
+	if err == nil || !strings.Contains(err.Error(), "sandbox claims exist") {
+		t.Fatalf("Down() error = %v, want active-claim refusal", err)
+	}
+	if len(runner.calls) != 1 {
+		t.Fatalf("runner calls = %d, want inspection only", len(runner.calls))
+	}
 }
 
 func TestUpRequiresExplicitContext(t *testing.T) {

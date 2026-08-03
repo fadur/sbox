@@ -24,15 +24,26 @@ has not been implemented or independently reviewed.
 
 ```console
 sbx up --context docker-desktop
-sbx doctor
-sbx run --ttl 30m -- sh -lc "echo hello"
+sbx doctor --context docker-desktop
+sbx run --context docker-desktop --ttl 30m -- sh -lc "echo hello"
+
+# Or keep a sandbox across commands.
+claim=$(sbx create --context docker-desktop --ttl 30m)
+sbx exec --context docker-desktop "$claim" -- sh -lc "echo hello"
+sbx list --context docker-desktop
+sbx delete --context docker-desktop "$claim"
 ```
 
 - `sbx up` installs a pinned Sbox distribution onto an explicitly selected
   cluster.
 - `sbx doctor` checks that the installation is ready.
 - `sbx run` creates a leased sandbox and executes through the agent-sandbox
-  runtime path.
+  runtime path, then removes it.
+- `sbx create`, `sbx exec`, `sbx list`, and `sbx delete` expose the same leased
+  lifecycle when a sandbox should survive across commands.
+- `sbx down` removes the Sbox-owned runtime profile after refusing to proceed
+  while Sbox claims exist. It leaves shared agent-sandbox controllers and CRDs
+  installed.
 
 Every sandbox has an absolute expiration enforced independently of the client,
 so an abandoned client does not leave an immortal sandbox.

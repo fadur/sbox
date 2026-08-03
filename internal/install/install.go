@@ -7,6 +7,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -31,6 +32,76 @@ type Installer struct {
 	FetchManifest ManifestFetcher
 	CommandRunner CommandRunner
 	NewToken      func() (string, error)
+}
+
+// Down removes Sbox-owned profile resources. It intentionally leaves the
+// shared upstream controller and CRDs installed.
+func (installer Installer) Down(
+	ctx context.Context,
+	contextName string,
+	kubeconfig string,
+	stdout io.Writer,
+	stderr io.Writer,
+) error {
+	if contextName == "" {
+		return fmt.Errorf("an explicit Kubernetes context is required")
+	}
+
+	var active bytes.Buffer
+	err := installer.CommandRunner.Run(
+		ctx,
+		kubectlArgs(
+			contextName,
+			kubeconfig,
+			"--namespace", distribution.Namespace,
+			"get", "sandboxclaims.extensions.agents.x-k8s.io",
+			"--selector", "agents.x-k8s.io/created-by=sbox",
+			"--output=name",
+		),
+		nil,
+		&active,
+		stderr,
+	)
+	if err != nil {
+		return fmt.Errorf("inspect active Sbox claims: %w", err)
+	}
+	if strings.TrimSpace(active.String()) != "" {
+		return errors.New("refusing to remove Sbox while sandbox claims exist; delete them first")
+	}
+
+	profile, err := distribution.ProfileManifest()
+	if err != nil {
+		return fmt.Errorf("serialize Sbox profile: %w", err)
+	}
+	err = installer.CommandRunner.Run(
+		ctx,
+		kubectlArgs(contextName, kubeconfig, "delete", "--ignore-not-found", "-f", "-"),
+		bytes.NewReader(profile),
+		stdout,
+		stderr,
+	)
+	if err != nil {
+		return fmt.Errorf("remove Sbox profile: %w", err)
+	}
+	err = installer.CommandRunner.Run(
+		ctx,
+		kubectlArgs(
+			contextName,
+			kubeconfig,
+			"--namespace", distribution.Namespace,
+			"delete", "secret", distribution.RouterSecretName,
+			"--ignore-not-found",
+		),
+		nil,
+		stdout,
+		stderr,
+	)
+	if err != nil {
+		return fmt.Errorf("remove router authentication secret: %w", err)
+	}
+
+	fmt.Fprintln(stdout, "Sbox profile removed; shared agent-sandbox components remain installed")
+	return nil
 }
 
 var requiredCRDs = []string{

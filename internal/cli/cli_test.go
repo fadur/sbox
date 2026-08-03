@@ -59,17 +59,16 @@ func TestRunVersionRejectsArguments(t *testing.T) {
 	}
 }
 
-func TestRunUnknownCommand(t *testing.T) {
+func TestLifecycleCommandsAreRegistered(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 
-	if code := Run([]string{"create"}, &stdout, &stderr); code != 1 {
-		t.Fatalf("Run() code = %d, want 1", code)
+	if code := Run([]string{"--help"}, &stdout, &stderr); code != 0 {
+		t.Fatalf("Run() code = %d, want 0", code)
 	}
-	if stdout.Len() != 0 {
-		t.Fatalf("Run() stdout = %q, want empty", stdout.String())
-	}
-	if got := stderr.String(); !strings.Contains(got, `unknown command "create"`) {
-		t.Fatalf("Run() stderr = %q, want unknown command error", got)
+	for _, want := range []string{"create", "delete", "down", "exec", "list", "run"} {
+		if !strings.Contains(stdout.String(), want) {
+			t.Fatalf("Run() stdout = %q, want command %q", stdout.String(), want)
+		}
 	}
 }
 
@@ -129,6 +128,34 @@ func TestRunCommandHelp(t *testing.T) {
 	}
 	if stderr.Len() != 0 {
 		t.Fatalf("Run() stderr = %q, want empty", stderr.String())
+	}
+}
+
+func TestLifecycleCommandHelp(t *testing.T) {
+	for _, test := range []struct {
+		command string
+		wants   []string
+	}{
+		{command: "create", wants: []string{"--context", "--kubeconfig", "--ttl"}},
+		{command: "list", wants: []string{"--context", "--kubeconfig"}},
+		{command: "exec", wants: []string{"CLAIM", "COMMAND", "--context", "--kubeconfig"}},
+		{command: "delete", wants: []string{"CLAIM", "--context", "--kubeconfig"}},
+		{command: "down", wants: []string{"--context", "--kubeconfig"}},
+	} {
+		t.Run(test.command, func(t *testing.T) {
+			var stdout, stderr bytes.Buffer
+			if code := Run([]string{test.command, "--help"}, &stdout, &stderr); code != 0 {
+				t.Fatalf("Run() code = %d, want 0", code)
+			}
+			for _, want := range test.wants {
+				if !strings.Contains(stdout.String(), want) {
+					t.Fatalf("Run() stdout = %q, want %q", stdout.String(), want)
+				}
+			}
+			if stderr.Len() != 0 {
+				t.Fatalf("Run() stderr = %q, want empty", stderr.String())
+			}
+		})
 	}
 }
 
